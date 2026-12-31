@@ -6,6 +6,9 @@ usar el teléfono a las apps que no son del fabricante (12.5, 50 y 200 MP, RAW, 
 - Todo se guarda en **Descargas** con el nombre `Camplus_…`: la foto original, un recorte del centro sin reducir
   y un informe de texto.
 - Las fotos JPEG llevan la marca de 300 PPI.
+- **Prueba 200 MP** intenta activar la resolución completa del sensor con los modos internos de Xiaomi. El método se
+  conoce por los apuntes públicos de [Rawr](https://github.com/CoconutOvO/rawr), [ProCam](https://github.com/Minher0/ProCam) y
+  [opencamera-vayu-48MP](https://github.com/DestinyofYeet/opencamera-vayu-48MP).
 - Usa Camera2 directamente, sin bibliotecas externas.
 
 ## Publicar una versión

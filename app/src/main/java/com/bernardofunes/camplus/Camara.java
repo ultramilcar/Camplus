@@ -378,7 +378,7 @@ final class Camara {
         lente = null;
     }
 
-    private static <T> T espera(CompletableFuture<T> f, int seg, String error) throws Exception {
+    static <T> T espera(CompletableFuture<T> f, int seg, String error) throws Exception {
         try {
             return f.get(seg, TimeUnit.SECONDS);
         } catch (TimeoutException e) {

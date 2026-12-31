@@ -66,7 +66,7 @@ public class Principal extends Activity implements TextureView.SurfaceTextureLis
     private Actualizador.Nueva nueva;
 
     private TextureView vista;
-    private TextView estado, botonManual, botonTodo, botonActualizar;
+    private TextView estado, botonManual, botonTodo, botonUltra, botonActualizar;
     private LinearLayout filaLentes, filaModos, filaRaw, panelManual;
     private View obturador;
 
@@ -428,6 +428,37 @@ public class Principal extends Activity implements TextureView.SurfaceTextureLis
         });
     }
 
+    /** Busca la resolución completa del sensor con todas las maneras conocidas y deja un solo archivo. */
+    private void ultra() {
+        if (ocupada || lente == null || superficie == null) return;
+        ocupar(true);
+        parar = false;
+        Lente l = lente;
+        Lente.Modo m = modo;
+        en(() -> {
+            String[] r;
+            try {
+                for (int s = 3; s > 0 && !parar; s--) {
+                    decir("Prueba de 200 MP: dura unos minutos.\nDeje el teléfono fijo… " + s);
+                    Thread.sleep(1000);
+                }
+                camara.cerrar();
+                r = new Ultra(this, this::decir, () -> parar || superficie == null).correr(superficie, fecha());
+            } catch (OutOfMemoryError e) {
+                throw new java.io.IOException("faltó memoria");
+            }
+            String fin = "Prueba terminada · " + r[1] + "\nEn Descargas: " + r[0];
+            hilo.post(() -> ocupar(false));
+            parar = !visible;
+            try {
+                if (visible && superficie != null) camara.preparar(l, m, superficie);
+            } catch (Exception e) {
+                fin += "\nLa cámara quedó ocupada: reinicie el teléfono.";
+            }
+            decir(fin);
+        });
+    }
+
     private String informe() throws Exception {
         String n = "Camplus_informe_" + fecha() + ".txt";
         byte[] t = camara.informe.texto(this, lentes).getBytes(StandardCharsets.UTF_8);
@@ -555,10 +586,8 @@ public class Principal extends Activity implements TextureView.SurfaceTextureLis
         agregar(r, panelManual, 4);
 
         LinearLayout abajo = fila();
-        TextView inf = boton("Informe", false, x -> {
-            if (!ocupada && !lentes.isEmpty()) en(() -> decir("Guardado en Descargas\n" + informe()));
-        });
-        abajo.addView(inf, new LinearLayout.LayoutParams(0, dp(48), 1));
+        botonUltra = boton("Prueba 200 MP", false, x -> ultra());
+        abajo.addView(botonUltra, new LinearLayout.LayoutParams(0, dp(48), 1));
         obturador = new View(this);
         GradientDrawable o = new GradientDrawable();
         o.setShape(GradientDrawable.OVAL);
