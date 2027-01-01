@@ -302,12 +302,12 @@ private:
             paralelo(c_.hilos, G, [&](int g) {
                 int y0 = int(int64_t(bh) * g / G), y1 = int(int64_t(bh) * (g + 1) / G);
                 vector<uint16_t> l(W + 4);
-                vector<vector<float>> f(4, vector<float>(W));
-                int tiene[4] = {-9, -9, -9, -9};
+                vector<vector<float>> f(8, vector<float>(W));
+                int tiene[8] = {-9, -9, -9, -9, -9, -9, -9, -9};
                 auto toma = [&](int y) -> const float* {
-                    if (y < 0) y += 2;
-                    if (y >= H) y -= 2;
-                    int s = y & 3;
+                    if (y < 0) y = y + 2 + (y < -2) * 2;
+                    if (y >= H) y = y - 2 - (y >= H + 2) * 2;
+                    int s = y & 7;
                     if (tiene[s] != y) {
                         leer(y, l.data());
                         fila(y, l.data(), f[s].data(), nullptr);
@@ -315,15 +315,22 @@ private:
                     }
                     return f[s].data();
                 };
-                // El rojo y el azul se llevan al centro de cada grupo de 2x2 para que no queden corridos.
+                // Diferencia entre un rojo o azul y el verde que le rodea.
+                auto dif = [&](const float* ar, const float* m, const float* ab, int x) {
+                    return m[x] - (m[x ? x - 1 : 1] + m[x + 1 < W ? x + 1 : W - 2] + ar[x] + ab[x]) / 4;
+                };
+                // El rojo y el azul se llevan al centro de cada grupo de 2x2 siguiendo al verde, que es más nítido:
+                // si se promediaran solos, las líneas negras finas quedarían rojizas.
                 for (int y = y0; y < y1; y++) {
-                    const float *am = toma(2 * y - 1), *a = toma(2 * y), *b = toma(2 * y + 1), *bp = toma(2 * y + 2);
+                    const float* r[6];
+                    for (int q = 0; q < 6; q++) r[q] = toma(2 * y - 2 + q);
                     for (int x = 0; x < bw; x++) {
                         int p = 2 * x, izq = x ? p - 1 : p + 1, der = x + 1 < bw ? p + 2 : p;
                         size_t i = size_t(y) * bw + x;
-                        B[1][i] = (a[p] + b[p + 1]) / 2;
-                        B[0][i] = (9 * a[p + 1] + 3 * a[izq] + 3 * bp[p + 1] + bp[izq]) / 16;
-                        B[2][i] = (9 * b[p] + 3 * b[der] + 3 * am[p] + am[der]) / 16;
+                        float g = (r[2][p] + r[3][p + 1]) / 2;
+                        B[1][i] = g;
+                        B[0][i] = std::max(0.f, g + (9 * dif(r[1], r[2], r[3], p + 1) + 3 * dif(r[1], r[2], r[3], izq) + 3 * dif(r[3], r[4], r[5], p + 1) + dif(r[3], r[4], r[5], izq)) / 16);
+                        B[2][i] = std::max(0.f, g + (9 * dif(r[2], r[3], r[4], p) + 3 * dif(r[2], r[3], r[4], der) + 3 * dif(r[0], r[1], r[2], p) + dif(r[0], r[1], r[2], der)) / 16);
                     }
                 }
             });
@@ -502,7 +509,7 @@ private:
         for (float v : o) lg += std::log(std::max(v, 1e-5f));
         float media = float(std::exp(lg / o.size())), alto = o[size_t(o.size() * .99)];
         // Media a gris medio, sin quemar lo claro más allá de lo que la curva recupera.
-        expo = std::clamp(std::min(.17f / media, 1.5f / std::max(alto, 1e-4f)), .7f, 60.f);
+        expo = std::clamp(std::min(.215f / media, 1.5f / std::max(alto, 1e-4f)), .7f, 60.f);
         if (c_.exposicion > 0) expo = c_.exposicion;
         r_.exposicion = expo;
         // Filtro guiado sobre el logaritmo: aclara zonas enteras sin halos en los bordes.
@@ -534,17 +541,16 @@ private:
         zona.resize(l.size());
         for (size_t i = 0; i < l.size(); i++) {
             float q = a[i] * l[i] + b[i];
-            zona[i] = std::exp2(std::clamp(q < 0 ? -q * .28f : -q * .22f, -.7f, 1.1f));
+            zona[i] = std::exp2(std::clamp(-q * .12f, -.35f, .5f));
         }
         curva.resize(NC + 1);
         for (int i = 0; i <= NC; i++) {
             float x = float(i) / NC;
             x = x * x * TOPE;
-            // Hombro suave en lo claro y un poco de contraste alrededor del gris medio.
-            float h = x * (1 + x / (2.2f * 2.2f)) / (1 + x * .72f);
-            h = std::min(h * 1.12f, 1.f);
+            // Calcada de la foto de 12.5 MP del propio teléfono: negros firmes, tonos medios intactos y hombro suave en lo claro.
+            float h = x * (.45f + .55f * suave(.02f, .16f, x));
+            if (h > .4f) h = .4f + .6f * (1 - std::exp(-(h - .4f) * 1.35f));
             float s = h <= .0031308f ? 12.92f * h : 1.055f * std::pow(h, 1 / 2.4f) - .055f;
-            s += .10f * (s - .45f) * s * (1 - s) * 4 * .5f;
             curva[i] = uint8_t(std::lrintf(std::clamp(s, 0.f, 1.f) * 255));
         }
     }
@@ -758,8 +764,8 @@ private:
                 }
                 if (j & 1)
                     for (int x = 0; x < ps / 2; x++) {
-                        Cb[size_t(j / 2) * (ps / 2) + x] = uint8_t(std::clamp(cb[x] * 1.08f + 128.5f, 0.f, 255.f));
-                        Cr[size_t(j / 2) * (ps / 2) + x] = uint8_t(std::clamp(cr[x] * 1.08f + 128.5f, 0.f, 255.f));
+                        Cb[size_t(j / 2) * (ps / 2) + x] = uint8_t(std::clamp(cb[x] * 1.2f + 128.5f, 0.f, 255.f));
+                        Cr[size_t(j / 2) * (ps / 2) + x] = uint8_t(std::clamp(cr[x] * 1.2f + 128.5f, 0.f, 255.f));
                     }
             }
             jpeg.fila(f, Y.data(), Cb.data(), Cr.data(), ps, sale);
