@@ -2,6 +2,7 @@ package com.bernardofunes.camplus;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.graphics.ImageFormat;
 import android.graphics.SurfaceTexture;
 import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
@@ -19,6 +20,7 @@ import android.hardware.camera2.params.StreamConfigurationMap;
 import android.media.Image;
 import android.media.ImageReader;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.util.Range;
@@ -34,6 +36,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
 
 /** Maneja la cámara paso a paso. Todo se llama desde un único hilo de trabajo, nunca desde la pantalla. */
 final class Camara {
@@ -62,11 +65,18 @@ final class Camara {
     private ImageReader lector;
     private Surface vista;
     private boolean conVista;
+    private ImageReader junto;
+    /** De la última foto: dónde quedó y, si la reveló Camplus, con qué datos. */
+    Uri foto;
+    Revelado revelado;
     private volatile CaptureResult ultimo;
     private volatile int cuadros;
     private volatile boolean perdida;
 
-    Camara(Context c) {
+    private final Consumer<String> avisa;
+
+    Camara(Context c, Consumer<String> avisa) {
+        this.avisa = avisa;
         ctx = c.getApplicationContext();
         cm = ctx.getSystemService(CameraManager.class);
         HandlerThread t = new HandlerThread("camara");
@@ -96,11 +106,14 @@ final class Camara {
             Size v = tamanoVista(l);
             st.setDefaultBufferSize(v.getWidth(), v.getHeight());
             vista = new Surface(st);
-            lector = ImageReader.newInstance(m.t.getWidth(), m.t.getHeight(), m.formato, 1);
+            lector = m.completa ? ImageReader.newInstance(m.t.getWidth(), m.t.getHeight(), ImageFormat.RAW10, 1, 0x100003L)
+                    : ImageReader.newInstance(m.t.getWidth(), m.t.getHeight(), m.formato, 1);
+            modo = m;
             try {
                 ses = sesion(m, true);
                 conVista = true;
             } catch (Exception e) {
+                if (m.completa) throw e;
                 // Algunos teléfonos no dan la foto completa junto con la vista previa: se intenta sola.
                 informe.anota("Aviso: " + l.nombre + " " + m.nombre() + " no se pudo preparar con vista previa: " + e);
                 cerrar();
@@ -148,12 +161,37 @@ final class Camara {
 
     private CameraCaptureSession sesion(Lente.Modo m, boolean previa) throws Exception {
         List<OutputConfiguration> salidas = new ArrayList<>();
+        if (m.completa) {
+            // Así lo pide la cámara de Xiaomi: vista previa primero, una salida pequeña y la imagen completa con su caso de uso.
+            OutputConfiguration v = new OutputConfiguration(vista), g = new OutputConfiguration(lector.getSurface());
+            junto = ImageReader.newInstance(640, 480, ImageFormat.YUV_420_888, 3);
+            junto.setOnImageAvailableListener(l -> {
+                try {
+                    Image i = l.acquireLatestImage();
+                    if (i != null) i.close();
+                } catch (RuntimeException ignorado) {
+                    // Lector ya cerrado.
+                }
+            }, h);
+            if (Build.VERSION.SDK_INT >= 33) {
+                v.setStreamUseCase(CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_PREVIEW);
+                g.setStreamUseCase(0x80103L);
+            }
+            salidas.add(v);
+            salidas.add(new OutputConfiguration(junto.getSurface()));
+            salidas.add(g);
+            return sesion(36868, salidas);
+        }
         if (previa) salidas.add(new OutputConfiguration(vista));
         OutputConfiguration foto = new OutputConfiguration(lector.getSurface());
         if (m.maxima) foto.addSensorPixelModeUsed(CameraMetadata.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION);
         salidas.add(foto);
+        return sesion(SessionConfiguration.SESSION_REGULAR, salidas);
+    }
+
+    private CameraCaptureSession sesion(int modoSesion, List<OutputConfiguration> salidas) throws Exception {
         CompletableFuture<CameraCaptureSession> f = new CompletableFuture<>();
-        disp.createCaptureSession(new SessionConfiguration(SessionConfiguration.SESSION_REGULAR, salidas, h::post,
+        disp.createCaptureSession(new SessionConfiguration(modoSesion, salidas, h::post,
                 new CameraCaptureSession.StateCallback() {
                     @Override
                     public void onConfigured(CameraCaptureSession s) {
@@ -188,6 +226,11 @@ final class Camara {
         b.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO);
         if (tiene(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE))
             b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
+        // Igual en la vista previa y en la foto: si cambia, Android rehace la sesión y la toma se pierde.
+        if (modo != null && modo.completa) {
+            b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, new Range<>(14, 30));
+            b.set(CaptureRequest.CONTROL_ENABLE_ZSL, false);
+        }
         if (!ajustes.manual) return;
         if (lente.puede(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR)) {
             b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF);
@@ -235,16 +278,20 @@ final class Camara {
         b.addTarget(lector.getSurface());
         controles(b, false);
         b.set(CaptureRequest.CONTROL_ENABLE_ZSL, false);
-        if (tiene(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON))
+        if (!modo.completa && tiene(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON))
             b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON);
+        if (modo.completa) {
+            b.addTarget(junto.getSurface());
+            b.set(new CaptureRequest.Key<>("xiaomi.remosaic.enabled", byte[].class), new byte[]{1});
+        }
         if (modo.maxima) b.set(CaptureRequest.SENSOR_PIXEL_MODE, CameraMetadata.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION);
         CaptureResult previo = ultimo;
         if (!conVista && !ajustes.manual && previo != null) fijar(b, previo);
         Integer so = lente.c.get(CameraCharacteristics.SENSOR_ORIENTATION);
         int sensor = so == null ? 90 : so;
-        if (!modo.raw()) {
+        if (!modo.raw() && !modo.completa) {
             b.set(CaptureRequest.JPEG_QUALITY, (byte) 100);
-            b.set(CaptureRequest.JPEG_ORIENTATION, (sensor + (lente.trasera() ? ajustes.giro : 360 - ajustes.giro)) % 360);
+            b.set(CaptureRequest.JPEG_ORIENTATION, angulo(sensor));
         }
         CompletableFuture<Image> fi = new CompletableFuture<>();
         CompletableFuture<TotalCaptureResult> fr = new CompletableFuture<>();
@@ -288,17 +335,49 @@ final class Camara {
                 if (modo.raw()) throw e;
                 informe.anota("Aviso: " + e.getMessage());
             }
-            detalle = guardar(i, r, prefijo + "_" + modo.nombre());
+            detalle = modo.completa ? revelar(i, r, previo, angulo(sensor), prefijo + "_" + modo.nombre()) : guardar(i, r, prefijo + "_" + modo.nombre());
         }
         Integer iso = r == null ? null : r.get(CaptureResult.SENSOR_SENSITIVITY);
         Long ex = r == null ? null : r.get(CaptureResult.SENSOR_EXPOSURE_TIME);
         String resumen = detalle + (iso == null ? "" : " · ISO " + iso) + (ex == null ? "" : " · " + velocidad(ex));
         informe.anota("\n[" + prefijo + "] " + lente.nombre + " (cámara " + lente.id + ") · pedido " + modo.t + (modo.raw() ? " RAW" : " JPEG")
-                + (modo.maxima ? " en resolución máxima del sensor" : " en modo normal") + (conVista ? "" : " sin vista previa")
+                + (modo.maxima ? " en resolución máxima del sensor" : " en modo normal") + (conVista ? "" : " sin vista previa") + (modo.completa ? " por el modo interno" : "")
                 + "\n  Recibido: " + resumen + " · " + (System.nanoTime() - inicio) / 1_000_000 + " ms"
                 + (ajustes.manual ? "\n  Manual pedido: ISO " + ajustes.iso + " · " + velocidad(ajustes.exposicion) + " · enfoque " + ajustes.enfoque : "")
                 + "\n" + (r == null ? "" : Informe.resultado(r)));
+        // El modo interno entrega una foto por sesión con seguridad; la siguiente empieza de nuevo.
+        if (modo.completa) cerrar();
         return resumen;
+    }
+
+    private int angulo(int sensor) {
+        return (sensor + (lente.trasera() ? ajustes.giro : 360 - ajustes.giro)) % 360;
+    }
+
+    private String revelar(Image i, TotalCaptureResult r, CaptureResult previa, int angulo, String nombre) throws IOException {
+        try {
+            ses.stopRepeating();
+        } catch (Exception ignorado) {
+            // La imagen ya está aquí; la sesión se cierra al terminar.
+        }
+        avisa.accept("Ya puede mover el teléfono.\nRevelando " + Lente.mp(modo.t) + "…");
+        Revelado v = new Revelado();
+        float exposicion = 0;
+        if (ajustes.manual) {
+            Integer iso = r == null ? null : r.get(CaptureResult.SENSOR_SENSITIVITY);
+            // El sensor no llega a todos los ISO en este modo: lo que falte se completa al revelar.
+            exposicion = iso == null || iso <= 0 ? 1 : Math.max(1, ajustes.iso / (float) iso);
+        }
+        float x = exposicion;
+        int o = angulo == 90 ? 6 : angulo == 180 ? 3 : angulo == 270 ? 8 : 1;
+        long[] n = new long[1];
+        foto = Archivos.guardar(ctx, nombre + ".jpg", "image/jpeg", a -> {
+            v.haz(i, r, previa, o, x, a);
+            n[0] = a.getChannel().size();
+        });
+        revelado = v;
+        informe.anota("  " + v.resumen());
+        return i.getWidth() + " × " + i.getHeight() + " · " + Lente.mp(modo.t) + " · " + String.format(Locale.US, "%.1f MB", n[0] / 1e6) + " · " + PPI + " PPI";
     }
 
     /** Sin vista previa no hay medición de luz: se repite la última conocida. */
@@ -337,11 +416,7 @@ final class Camara {
             o.write(j.cabecera);
             while (d.hasRemaining()) o.getChannel().write(d);
         });
-        try {
-            Archivos.recorte(ctx, u, nombre + "_recorte.jpg");
-        } catch (IOException | RuntimeException | OutOfMemoryError e) {
-            informe.anota("Aviso: sin recorte de " + nombre + ": " + e);
-        }
+        foto = u;
         return j.ancho + " × " + j.alto + " · " + Lente.mp(new Size(Math.max(1, j.ancho), Math.max(1, j.alto))) + " · "
                 + String.format(Locale.US, "%.1f MB", total / 1e6) + " · " + PPI + " PPI (traía " + j.ppiOriginal + ")";
     }
@@ -366,6 +441,8 @@ final class Camara {
         modo = null;
         if (lector != null) lector.close();
         lector = null;
+        if (junto != null) junto.close();
+        junto = null;
         if (vista != null) vista.release();
         vista = null;
         cuadros = 0;

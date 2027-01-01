@@ -74,7 +74,7 @@ public class Principal extends Activity implements TextureView.SurfaceTextureLis
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         actual = this;
-        camara = new Camara(this);
+        camara = new Camara(this, this::decir);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().setDecorFitsSystemWindows(false);
         setContentView(pantalla());
@@ -316,7 +316,7 @@ public class Principal extends Activity implements TextureView.SurfaceTextureLis
             try {
                 decir("Tomando la foto. No mueva el teléfono…");
                 camara.preparar(l, m, superficie);
-                decir("Guardada en Descargas\n" + camara.tomar(prefijo(0)));
+                volver(l, m, "Guardada en Descargas\n" + camara.tomar(prefijo(0)));
             } catch (Exception e) {
                 camara.informe.anota("\nFALLÓ " + l.nombre + " (cámara " + l.id + ") " + m.nombre() + ": " + e);
                 throw e;
@@ -428,35 +428,96 @@ public class Principal extends Activity implements TextureView.SurfaceTextureLis
         });
     }
 
-    /** Busca la resolución completa del sensor con todas las maneras conocidas y deja un solo archivo. */
-    private void ultra() {
-        if (ocupada || lente == null || superficie == null) return;
+    /** La misma escena en 12.5, 50 y 200 MP, y un solo archivo con lo necesario para compararlas. */
+    private void dia() {
+        if (ocupada || lentes.isEmpty() || superficie == null) return;
+        Lente p = lentes.get(0), elegida = lente;
+        Lente.Modo elegido = modo;
+        List<Lente.Modo> l = new ArrayList<>();
+        for (double[] g : GRUPOS) {
+            Lente.Modo m = p.busca(g[0], g[1], ImageFormat.JPEG, null);
+            if (m != null) l.add(m);
+        }
+        if (l.isEmpty()) l.add(p.busca(0, 1000, ImageFormat.JPEG, null));
         ocupar(true);
         parar = false;
-        Lente l = lente;
-        Lente.Modo m = modo;
+        boolean eraManual = camara.ajustes.manual;
         en(() -> {
-            String[] r;
-            try {
+            java.io.ByteArrayOutputStream z = new java.io.ByteArrayOutputStream();
+            StringBuilder fin = new StringBuilder();
+            String fecha = fecha();
+            try (java.util.zip.ZipOutputStream o = new java.util.zip.ZipOutputStream(z)) {
                 for (int s = 3; s > 0 && !parar; s--) {
-                    decir("Prueba de 200 MP: dura unos minutos.\nDeje el teléfono fijo… " + s);
+                    decir("Prueba de día: " + l.size() + " fotos. Deje el teléfono fijo… " + s);
                     Thread.sleep(1000);
                 }
-                camara.cerrar();
-                r = new Ultra(this, this::decir, () -> parar || superficie == null).correr(superficie, fecha());
-            } catch (OutOfMemoryError e) {
-                throw new java.io.IOException("faltó memoria");
+                camara.ajustes.manual = false;
+                for (Lente.Modo m : l) {
+                    if (parar) break;
+                    String n = Lente.mp(m.t);
+                    try {
+                        decir("Tomando " + n + ".\nNo mueva el teléfono…");
+                        for (int vez = 0; ; vez++) {
+                            try {
+                                camara.revelado = null;
+                                camara.preparar(p, m, superficie);
+                                camara.tomar("Camplus_" + fecha);
+                                break;
+                            } catch (Exception e) {
+                                if (vez > 0 || parar) throw e;
+                                camara.informe.anota("\n" + n + ": primer intento fallido, se repite: " + e);
+                                camara.cerrar();
+                                Thread.sleep(1500);
+                            }
+                        }
+                        fin.append(n).append(" ✓  ");
+                        decir("Preparando la comparación de " + n + "…");
+                        String a = n.replace(" ", "");
+                        mete(o, a + "_centro.jpg", Archivos.centro(this, camara.foto));
+                        mete(o, a + "_vista.jpg", Archivos.vista(this, camara.foto));
+                        Revelado r = camara.revelado;
+                        if (r != null) {
+                            if (r.mini[0] != null) {
+                                short[] q = (short[]) r.mini[0];
+                                java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(q.length * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                                b.asShortBuffer().put(q);
+                                mete(o, a + "_sensor_1020x765x3.raw", b.array());
+                            }
+                            mete(o, a + "_mapa.txt", (r.mapaAncho + "x" + r.mapaAlto + "\n" + java.util.Arrays.toString(r.mapa)).getBytes(StandardCharsets.UTF_8));
+                        }
+                    } catch (Exception | OutOfMemoryError e) {
+                        fin.append(n).append(" ✗  ");
+                        camara.informe.anota("\nFALLÓ " + n + ": " + e);
+                        camara.cerrar();
+                        Thread.sleep(1500);
+                    }
+                }
+                mete(o, "informe.txt", camara.informe.texto(this, lentes).getBytes(StandardCharsets.UTF_8));
+            } finally {
+                camara.ajustes.manual = eraManual;
             }
-            String fin = "Prueba terminada · " + r[1] + "\nEn Descargas: " + r[0];
-            hilo.post(() -> ocupar(false));
-            parar = !visible;
-            try {
-                if (visible && superficie != null) camara.preparar(l, m, superficie);
-            } catch (Exception e) {
-                fin += "\nLa cámara quedó ocupada: reinicie el teléfono.";
-            }
-            decir(fin);
+            String n = "Camplus_dia_" + fecha + ".zip";
+            Archivos.guardar(this, n, "application/zip", o -> z.writeTo(o));
+            volver(elegida, elegido, "Prueba terminada: " + fin + "\nEn Descargas: las fotos y " + n);
         });
+    }
+
+    private static void mete(java.util.zip.ZipOutputStream o, String nombre, byte[] b) throws java.io.IOException {
+        o.putNextEntry(new java.util.zip.ZipEntry(nombre));
+        o.write(b);
+        o.closeEntry();
+    }
+
+    /** Deja la cámara lista otra vez sin borrar el mensaje. Se llama desde el hilo de trabajo. */
+    private void volver(Lente l, Lente.Modo m, String mensaje) {
+        decir(mensaje);
+        parar = !visible;
+        try {
+            if (visible && superficie != null) camara.preparar(l, m, superficie);
+        } catch (Exception e) {
+            decir(mensaje + "\nLa cámara no volvió a abrir: cierre y abra la app.");
+        }
+        hilo.post(() -> ocupar(false));
     }
 
     private String informe() throws Exception {
@@ -586,7 +647,7 @@ public class Principal extends Activity implements TextureView.SurfaceTextureLis
         agregar(r, panelManual, 4);
 
         LinearLayout abajo = fila();
-        botonUltra = boton("Prueba 200 MP", false, x -> ultra());
+        botonUltra = boton("Prueba de día", false, x -> dia());
         abajo.addView(botonUltra, new LinearLayout.LayoutParams(0, dp(48), 1));
         obturador = new View(this);
         GradientDrawable o = new GradientDrawable();

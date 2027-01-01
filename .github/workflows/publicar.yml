@@ -39,7 +39,7 @@ jobs:
       - name: Construir
         if: steps.v.outputs.publicar == 'si'
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0" > /dev/null
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" > /dev/null
           ./construir.sh
           mkdir -p salida
       - name: Firmar

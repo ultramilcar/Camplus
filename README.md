@@ -1,15 +1,16 @@
 # Camplus
 
-Cámara para Android. Esta primera versión es de prueba: muestra las opciones al frente y comprueba qué deja
-usar el teléfono a las apps que no son del fabricante (12.5, 50 y 200 MP, RAW, ISO, velocidad y enfoque).
+Cámara para Android, hecha para el sensor de 200 MP del Redmi Note 15 Pro+ 5G.
 
-- Todo se guarda en **Descargas** con el nombre `Camplus_…`: la foto original, un recorte del centro sin reducir
-  y un informe de texto.
-- Las fotos JPEG llevan la marca de 300 PPI.
-- **Prueba 200 MP** intenta activar la resolución completa del sensor con los modos internos de Xiaomi. El método se
-  conoce por los apuntes públicos de [Rawr](https://github.com/CoconutOvO/rawr), [ProCam](https://github.com/Minher0/ProCam) y
-  [opencamera-vayu-48MP](https://github.com/DestinyofYeet/opencamera-vayu-48MP).
-- Usa Camera2 directamente, sin bibliotecas externas.
+- **12.5, 50 y 200 MP**, RAW, ISO, velocidad y enfoque, con las opciones al frente.
+- Los 50 y 200 MP usan el modo interno de la cámara de Xiaomi, que entrega la imagen cruda del sensor. Camplus la revela
+  (`app/src/main/cpp`): iguala los píxeles que comparten microlente, corrige el viñeteo, separa luz y color, quita el grano
+  midiéndolo en la propia foto y escribe el JPEG por franjas, sin cargar la foto entera en memoria.
+- Todo se guarda en **Descargas** con la marca de 300 PPI.
+
+La manera de pedir ese modo se conoce por los apuntes públicos de [Rawr](https://github.com/CoconutOvO/rawr),
+[ProCam](https://github.com/Minher0/ProCam) y
+[opencamera-vayu-48MP](https://github.com/DestinyofYeet/opencamera-vayu-48MP). El código de Camplus es propio.
 
 ## Publicar una versión
 

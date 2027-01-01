@@ -12,6 +12,7 @@ import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
 
+import java.io.ByteArrayOutputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 
@@ -43,25 +44,37 @@ final class Archivos {
         return u;
     }
 
-    /** Recorta el centro a tamaño real; abarca la misma parte de la escena en cualquier resolución. */
-    static void recorte(Context c, Uri foto, String nombre) throws IOException {
-        Bitmap b;
+    /** El centro a tamaño real, abarcando la misma parte de la escena en cualquier resolución. */
+    static byte[] centro(Context c, Uri foto) throws IOException {
         try (ParcelFileDescriptor d = c.getContentResolver().openFileDescriptor(foto, "r")) {
             BitmapRegionDecoder g = BitmapRegionDecoder.newInstance(d);
             try {
-                int w = g.getWidth(), h = g.getHeight(), l = Math.min(Math.round(w * 0.15f), h);
-                Rect z = new Rect((w - l) / 2, (h - l) / 2, (w - l) / 2 + l, (h - l) / 2 + l);
-                b = g.decodeRegion(z, new BitmapFactory.Options());
+                int w = g.getWidth(), h = g.getHeight(), l = Math.round(Math.max(w, h) * 400 / 4080f);
+                return bytes(g.decodeRegion(new Rect((w - l) / 2, (h - l) / 2, (w + l) / 2, (h + l) / 2), new BitmapFactory.Options()), 95);
             } finally {
                 g.recycle();
             }
         }
-        if (b == null) throw new IOException("No se pudo leer la foto para recortarla");
-        try {
-            guardar(c, nombre, "image/jpeg", o -> b.compress(Bitmap.CompressFormat.JPEG, 98, o));
-        } finally {
-            b.recycle();
+    }
+
+    /** La foto entera, reducida. */
+    static byte[] vista(Context c, Uri foto) throws IOException {
+        try (ParcelFileDescriptor d = c.getContentResolver().openFileDescriptor(foto, "r")) {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeFileDescriptor(d.getFileDescriptor(), null, o);
+            o.inSampleSize = Math.max(1, Integer.highestOneBit(Math.max(o.outWidth, o.outHeight) / 1900));
+            o.inJustDecodeBounds = false;
+            return bytes(BitmapFactory.decodeFileDescriptor(d.getFileDescriptor(), null, o), 92);
         }
+    }
+
+    private static byte[] bytes(Bitmap b, int calidad) throws IOException {
+        if (b == null) throw new IOException("No se pudo leer la foto");
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        b.compress(Bitmap.CompressFormat.JPEG, calidad, o);
+        b.recycle();
+        return o.toByteArray();
     }
 
     private Archivos() {

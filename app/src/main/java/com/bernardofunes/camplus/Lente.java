@@ -22,8 +22,15 @@ final class Lente {
         final int formato;
         /** Usa el modo de resolución máxima del sensor (sin unir píxeles). */
         final boolean maxima;
+        /** Modo interno de Xiaomi: el sensor entrega la imagen cruda completa y la revela Camplus. */
+        final boolean completa;
 
         Modo(Size t, int formato, boolean maxima) {
+            this(t, formato, maxima, false);
+        }
+
+        Modo(Size t, int formato, boolean maxima, boolean completa) {
+            this.completa = completa;
             this.t = t;
             this.formato = formato;
             this.maxima = maxima;
@@ -34,17 +41,17 @@ final class Lente {
         }
 
         String nombre() {
-            return (raw() ? "RAW_" : "") + mp(t).replace(' ', '_').replace("_MP", "MP") + (maxima ? "_sensorcompleto" : "");
+            return (raw() ? "RAW_" : "") + mp(t).replace(' ', '_').replace("_MP", "MP") + (maxima ? "_sensorcompleto" : completa ? "_completa" : "");
         }
 
         @Override
         public boolean equals(Object o) {
-            return o instanceof Modo && ((Modo) o).t.equals(t) && ((Modo) o).formato == formato && ((Modo) o).maxima == maxima;
+            return o instanceof Modo && ((Modo) o).t.equals(t) && ((Modo) o).formato == formato && ((Modo) o).maxima == maxima && ((Modo) o).completa == completa;
         }
 
         @Override
         public int hashCode() {
-            return t.hashCode() * 31 + formato + (maxima ? 1 : 0);
+            return t.hashCode() * 31 + formato + (maxima ? 1 : 0) + (completa ? 2 : 0);
         }
     }
 
@@ -60,6 +67,19 @@ final class Lente {
         this.oculta = oculta;
         agregar(c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP), false);
         agregar(c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION), true);
+        if (trasera() && !puede(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA)) {
+            int[] d = null;
+            try {
+                d = c.get(new CameraCharacteristics.Key<>("org.codeaurora.qcamera3.quadra_cfa.qcfa_dimension", int[].class));
+            } catch (RuntimeException ignorado) {
+                // Solo existe en los teléfonos con este tipo de sensor.
+            }
+            // El revelado está hecho para este sensor: 200 MP en celdas de 4x4.
+            if (d != null && d.length == 2 && d[0] == 16320 && d[1] == 12240) {
+                modos.add(new Modo(new Size(d[0], d[1]), ImageFormat.JPEG, false, true));
+                modos.add(new Modo(new Size(d[0] / 2, d[1] / 2), ImageFormat.JPEG, false, true));
+            }
+        }
     }
 
     private void agregar(StreamConfigurationMap m, boolean maxima) {

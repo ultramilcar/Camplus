@@ -19,7 +19,15 @@ mkdir -p "$O/gen" "$O/clases" "$O/dex" "$(dirname "$SALIDA")"
 find $M/java "$O/gen" -name '*.java' > "$O/fuentes.txt"
 javac -encoding UTF-8 -source 17 -target 17 -classpath "$JAR" -d "$O/clases" -Xlint:-options -nowarn @"$O/fuentes.txt"
 "$BT/d8" --release --lib "$JAR" --min-api 31 --output "$O/dex" $(find "$O/clases" -name '*.class')
-(cd "$O/dex" && zip -q "$O/sin.apk" classes.dex)
+NDK=${NDK:-$SDK/ndk/27.2.12479018}/toolchains/llvm/prebuilt/linux-x86_64/bin
+rm -rf "$O/lib"
+for abi in ${ABIS:-arm64-v8a}; do
+  case $abi in arm64-v8a) t=aarch64 ;; x86_64) t=x86_64 ;; esac
+  mkdir -p "$O/lib/$abi"
+  "$NDK/$t-linux-android31-clang++" -std=c++17 -O3 -ffast-math -fvisibility=hidden -Wall -Werror -shared -fPIC -static-libstdc++ -s \
+    -Wl,-z,max-page-size=16384 -o "$O/lib/$abi/libcamplus.so" $M/cpp/*.cpp
+done
+(cd "$O/dex" && zip -q "$O/sin.apk" classes.dex && cd .. && zip -qr "$O/sin.apk" lib)
 "$BT/zipalign" -f 4 "$O/sin.apk" "$O/alineado.apk"
 KS=$O/prueba.p12
 [ -f "$KS" ] || keytool -genkeypair -storetype PKCS12 -keystore "$KS" -storepass prueba123 -alias prueba \
